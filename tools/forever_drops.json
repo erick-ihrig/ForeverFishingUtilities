@@ -5,18 +5,18 @@
     "keys fishing:<uiMap> (solo and |group), summed over every live build. Counts, not percentages:",
     "update_drops.py turns them into percent of catches. May include pool catches.",
     "Data from Efficient Games (https://efficient.games), licensed under CC BY 4.0.",
-    "Last counted 2026-11-24 (builds up to 1.60.1.71037)."
+    "Last counted 2026-11-29 (builds up to 1.60.1.71139)."
   ],
   "zones": {
     "Riverglades": {
       "uiMap": 2548,
-      "catches": 68,
-      "items": { "6362": 35, "4603": 11, "6358": 11, "6359": 11 }
+      "catches": 160,
+      "items": { "21153": 50, "6362": 44, "6358": 20, "6359": 18, "4603": 13, "13422": 6, "21150": 3, "21151": 2, "21228": 2, "3820": 1, "8365": 1 }
     },
     "Zephras Isle": {
       "uiMap": 2521,
-      "catches": 24,
-      "items": { "6291": 14, "6289": 9, "6292": 1 }
+      "catches": 88,
+      "items": { "6291": 51, "6289": 33, "2455": 2, "2962": 1, "6292": 1 }
     }
   }
 }
