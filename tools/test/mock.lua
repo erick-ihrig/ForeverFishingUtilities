@@ -79,8 +79,21 @@ local function fill(self, lines)
 end
 function FrameMT:ClearLines() fill(self, nil) end
 function FrameMT:NumLines() return self.nlines or 0 end
-function FrameMT:SetInventoryItem(_, slot) fill(self, TIPS.inv[slot]) end
-function FrameMT:SetUnitBuff(_, i) fill(self, TIPS.buff[i]) end
+-- TIPCALLS counts tooltip reads, to check nothing rescans on a timer.
+TIPCALLS = 0
+function FrameMT:SetInventoryItem(_, slot) TIPCALLS = TIPCALLS + 1; fill(self, TIPS.inv[slot]) end
+function FrameMT:SetUnitBuff(_, i) TIPCALLS = TIPCALLS + 1; fill(self, TIPS.buff[i]) end
+local function tipData(lines)
+  if not lines then return nil end
+  local d = { lines = {} }
+  for i, t in ipairs(lines) do d.lines[i] = { leftText = t } end
+  return d
+end
+-- Set C_TooltipInfo = {} in a test to use the tooltip-frame fallback.
+C_TooltipInfo = {
+  GetInventoryItem = function(_, slot) TIPCALLS = TIPCALLS + 1; return tipData(TIPS.inv[slot]) end,
+  GetUnitBuff = function(_, i) TIPCALLS = TIPCALLS + 1; return tipData(TIPS.buff[i]) end,
+}
 function FrameMT:AddLine(t) self.lines = self.lines or {}; self.lines[#self.lines+1] = t end
 function FrameMT:SetOwner() self.lines = {} end
 

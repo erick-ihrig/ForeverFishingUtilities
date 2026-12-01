@@ -47,35 +47,65 @@ check("unknown water: Bright Baubles", picked(), 6532)
 -- but at 172 + 3 = 175, Nightcrawlers (+50) just reaches 225.
 STATE.zone, STATE.rank = "Stranglethorn Vale", 172
 TIPS.inv[16] = { "Blump Family Fishing Pole", "Main Hand", "Equip: Increased Fishing +3." }
-NOW = NOW + 2 -- the tooltip bonus is re-read at most once a second
+fire("PLAYER_EQUIPMENT_CHANGED", 16) -- the tooltip bonus is re-read when gear changes
 check("172 + 3 pole vs 225: Nightcrawlers reaches", picked(), 6530)
 TIPS.inv[16] = nil
-NOW = NOW + 2
+fire("PLAYER_EQUIPMENT_CHANGED", 16)
 check("172 without the pole bonus: Bright Baubles", picked(), 6532)
 
 -- Your Skill line includes the pole when the API leaves it out.
 STATE.rank, STATE.modifier, STATE.bags = 200, 0, {}
 TIPS.inv[16] = { "Blump Family Fishing Pole", "Main Hand", "Equip: Increased Fishing +3." }
+fire("PLAYER_EQUIPMENT_CHANGED", 16)
 check("skill line with pole", skillText():match("%(%+%d+ = %d+%)"), "(+3 = 203)")
 -- A lure on the pole and a fishing hat add up.
 TIPS.inv[16] = { "Blump Family Fishing Pole", "Main Hand", "Fishing Lure (+50 Fishing Skill) (10 min)", "Equip: Increased Fishing +3." }
 STATE.inv[1] = 19972
 TIPS.inv[1] = { "Lucky Fishing Hat", "Head", "Equip: Increased Fishing +5." }
+fire("PLAYER_EQUIPMENT_CHANGED", 1)
 check("pole + lure + hat", skillText():match("%(%+%d+ = %d+%)"), "(+58 = 258)")
 -- Food buff counts too.
 TIPS.buff[1] = { "Well Fed", "Fishing skill increased by 10." }
+fire("UNIT_AURA", "player")
 check("plus food", skillText():match("%(%+%d+ = %d+%)"), "(+68 = 268)")
 -- When the API already has everything, it isn't counted twice.
 STATE.modifier = 68
 check("API already has it", skillText():match("%(%+%d+ = %d+%)"), "(+68 = 268)")
+-- 1.3.0 re-read every gear tooltip each second, which made tooltip addons stutter.
+local before = TIPCALLS
+for _ = 1, 5 do tick() end
+check("no tooltip reads on the 1 s ticker", TIPCALLS - before, 0)
+-- Without C_TooltipInfo, a hidden tooltip frame is used instead.
+local cti = C_TooltipInfo
+C_TooltipInfo = {} -- (a nil global would read as the mock's stub)
+STATE.modifier = 0
+fire("PLAYER_EQUIPMENT_CHANGED", 16)
+check("tooltip frame fallback", skillText():match("%(%+%d+ = %d+%)"), "(+68 = 268)")
+C_TooltipInfo = cti
+-- A lure running out is noticed by the ticker, even with no inventory event.
+TIPS.inv[16] = { "Blump Family Fishing Pole", "Main Hand", "Equip: Increased Fishing +3." }
+STATE.enchant = true; tick()
+STATE.enchant = false
+check("lure ran out: rescanned", skillText():match("%(%+%d+ = %d+%)"), "(+18 = 218)")
+TIPS.inv[16] = { "Blump Family Fishing Pole", "Main Hand", "Fishing Lure (+50 Fishing Skill) (10 min)", "Equip: Increased Fishing +3." }
+fire("PLAYER_EQUIPMENT_CHANGED", 16)
+-- Item data not loaded yet: retried a few times, then left alone.
+TIPS.inv[1] = nil
+fire("PLAYER_EQUIPMENT_CHANGED", 1)
+check("hat data missing: counted without it", skillText():match("%(%+%d+ = %d+%)"), "(+63 = 263)")
+TIPS.inv[1] = { "Lucky Fishing Hat", "Head", "Equip: Increased Fishing +5." }
+tick(); tick()
+check("hat data arrives: retried", skillText():match("%(%+%d+ = %d+%)"), "(+68 = 268)")
+STATE.modifier = 68
 -- "Requires Fishing (100)" lines are not a bonus.
 STATE.inv[1], TIPS.inv[1], TIPS.buff[1], STATE.modifier = nil, nil, nil, 0
 TIPS.inv[16] = { "Big Iron Fishing Pole", "Requires Fishing (100)", "Equip: Increased Fishing +20." }
+fire("PLAYER_EQUIPMENT_CHANGED", 16); fire("UNIT_AURA", "player")
 check("Requires line ignored", skillText():match("%(%+%d+ = %d+%)"), "(+20 = 220)")
 
 -- Learning: Minimum and Recommended stay 95 apart on listed water.
 TIPS.inv[16], STATE.modifier, STATE.inv[1] = nil, 0, nil
-NOW = NOW + 2
+fire("PLAYER_EQUIPMENT_CHANGED", 16)
 local function thresholds()
   tick()
   for _, f in ipairs(frames) do

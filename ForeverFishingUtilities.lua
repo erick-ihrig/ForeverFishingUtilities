@@ -70,71 +70,102 @@ end
 -- hats, gloves and so on) and a Well Fed buff. On Forever the skill APIs
 -- below leave at least the pole's bonus out (seen with the Blump Family
 -- Fishing Pole), so GetFishingSkill takes whichever total is bigger.
+-- Rescanned only when gear (ns.gearGen) or buffs (ns.auraGen) change, never
+-- on a timer: filling a tooltip runs every tooltip addon's hooks, and doing
+-- that for all your gear each second made other addons stutter (1.3.0).
+ns.gearGen, ns.auraGen = 0, 0
 local TooltipFishingBonus
 do
-    local tip, gear, food, scannedAt = nil, 0, 0, nil
+    local tip
+    -- Tooltip lines from line 2 on, or nil if the game has no data yet.
+    -- C_TooltipInfo gives the text without filling a tooltip frame.
+    function ns.TipLines(kind, index)
+        if C_TooltipInfo then
+            local get = kind == "item" and C_TooltipInfo.GetInventoryItem or C_TooltipInfo.GetUnitBuff
+            local data = get and get("player", index)
+            local lines = data and data.lines
+            if lines and lines[1] and lines[1].leftText then
+                local out = {}
+                for i = 2, #lines do out[#out + 1] = lines[i].leftText end
+                return out
+            end
+            if get and not data then return nil end
+        end
+        tip = tip or CreateFrame("GameTooltip", "ForeverFishingUtilitiesGearTip", nil, "GameTooltipTemplate")
+        tip:SetOwner(WorldFrame, "ANCHOR_NONE")
+        tip:ClearLines()
+        if kind == "item" then tip:SetInventoryItem("player", index) else tip:SetUnitBuff("player", index) end
+        local n = tip:NumLines() or 0
+        local out
+        if n >= 1 then
+            out = {}
+            for line = 2, n do
+                local fs = _G["ForeverFishingUtilitiesGearTipTextLeft" .. line]
+                out[#out + 1] = fs and fs:GetText()
+            end
+        end
+        tip:Hide()
+        return out
+    end
+
+    local gear, food = 0, 0
+    local gearGen, auraGen, incomplete, retries, retryAt = -1, -1, false, 0, 0
     local function LineBonus(text, word)
         if type(text) ~= "string" or not text:find(word, 1, true) or text:find("^Requires") then return 0 end
         local n = text:match("%+(%d+)") or (text:find("^Equip:") and text:match("(%d+)"))
         return tonumber(n) or 0
     end
-    local function ScanLines(word, first)
-        local sum = 0
-        for line = 2, tip:NumLines() or 0 do
-            local fs = _G["ForeverFishingUtilitiesGearTipTextLeft" .. line]
-            local n = LineBonus(fs and fs:GetText(), word)
-            if n > 0 then
-                if first then return n end
-                sum = sum + n
-            end
-        end
-        return sum
-    end
-    local function Scan()
-        tip = tip or CreateFrame("GameTooltip", "ForeverFishingUtilitiesGearTip", nil, "GameTooltipTemplate")
-        local word = FishingName()
-        local total = 0
+    local function ScanGear()
+        incomplete = true -- stays set if this errors
+        local word, total, missing = FishingName(), 0, false
         for slot = 1, 19 do
             if GetInventoryItemID("player", slot) then
-                tip:SetOwner(WorldFrame, "ANCHOR_NONE")
-                tip:ClearLines()
-                tip:SetInventoryItem("player", slot)
-                total = total + ScanLines(word)
+                local lines = ns.TipLines("item", slot)
+                if not lines then missing = true end
+                for _, text in ipairs(lines or {}) do total = total + LineBonus(text, word) end
             end
         end
-        gear = total
-        -- Buffs are secret in combat on Forever; keep the last value then.
-        local secret = InCombatLockdown() or (C_Secrets and C_Secrets.ShouldAurasBeSecret and C_Secrets.ShouldAurasBeSecret())
-        if not secret then
-            local buff = 0
-            for i = 1, 40 do
-                local name
-                if C_UnitAuras and C_UnitAuras.GetBuffDataByIndex then
-                    local aura = C_UnitAuras.GetBuffDataByIndex("player", i)
-                    name = aura and aura.name
-                elseif UnitBuff then
-                    name = UnitBuff("player", i)
-                end
-                if not name then break end
-                tip:SetOwner(WorldFrame, "ANCHOR_NONE")
-                tip:ClearLines()
-                tip:SetUnitBuff("player", i)
-                for line = 2, tip:NumLines() or 0 do
-                    local fs = _G["ForeverFishingUtilitiesGearTipTextLeft" .. line]
-                    local text = fs and fs:GetText()
-                    if type(text) == "string" and text:find(word, 1, true) then
-                        buff = buff + (tonumber(text:match("(%d+)")) or 0)
-                        break
-                    end
+        gear, incomplete = total, missing
+    end
+    -- Returns true once buffs were read (they're secret in combat on Forever).
+    local function ScanFood()
+        if InCombatLockdown() or (C_Secrets and C_Secrets.ShouldAurasBeSecret and C_Secrets.ShouldAurasBeSecret()) then
+            return false
+        end
+        local word, buff = FishingName(), 0
+        for i = 1, 40 do
+            local name
+            if C_UnitAuras and C_UnitAuras.GetBuffDataByIndex then
+                local aura = C_UnitAuras.GetBuffDataByIndex("player", i)
+                name = aura and aura.name
+            elseif UnitBuff then
+                name = UnitBuff("player", i)
+            end
+            if not name then break end
+            for _, text in ipairs(ns.TipLines("buff", i) or {}) do
+                if type(text) == "string" and text:find(word, 1, true) then
+                    buff = buff + (tonumber(text:match("(%d+)")) or 0)
+                    break
                 end
             end
-            food = buff
         end
+        food = buff
+        return true
     end
     function TooltipFishingBonus()
-        if not scannedAt or GetTime() - scannedAt >= 1 then
-            scannedAt = GetTime()
-            pcall(Scan)
+        if gearGen ~= ns.gearGen then
+            gearGen, retries = ns.gearGen, 0
+            pcall(ScanGear)
+            retryAt = GetTime() + 2
+        elseif incomplete and retries < 5 and GetTime() >= retryAt then
+            -- Item data not loaded yet (e.g. just after login): try again a few times.
+            retries = retries + 1
+            pcall(ScanGear)
+            retryAt = GetTime() + 2
+        end
+        if auraGen ~= ns.auraGen then
+            local ok, done = pcall(ScanFood)
+            if ok and done then auraGen = ns.auraGen end
         end
         return gear + food
     end
@@ -1906,9 +1937,6 @@ end
 local lureGlow = AddGlow(lureButton)
 local foodGlow = AddGlow(foodButton)
 
--- Reads buff tooltips to find one that mentions Fishing.
-local scanTip = CreateFrame("GameTooltip", "ForeverFishingUtilitiesScanTip", nil, "GameTooltipTemplate")
-scanTip:SetOwner(WorldFrame, "ANCHOR_NONE")
 local FISHING_WORD = FishingName()
 
 -- Forever makes auras "secret" in combat (and maybe elsewhere): addon code
@@ -1937,23 +1965,29 @@ local function HasFishingFoodBuff()
         local name, failed = BuffName(i)
         if failed then return nil end
         if not name then return false end
-        scanTip:ClearLines()
-        scanTip:SetUnitBuff("player", i)
-        for line = 2, scanTip:NumLines() or 0 do
-            local fs = _G["ForeverFishingUtilitiesScanTipTextLeft" .. line]
-            local text = fs and fs:GetText()
-            if text and text:find(FISHING_WORD, 1, true) then return true end
+        for _, text in ipairs(ns.TipLines("buff", i) or {}) do
+            if type(text) == "string" and text:find(FISHING_WORD, 1, true) then return true end
         end
     end
     return false
 end
 
+local glowAuraGen, hadLure = -1, nil
 function UpdateGlows()
     local hasLure = HasPoleEquipped() and GetWeaponEnchantInfo() and true or false
     lureGlow:SetShown(hasLure)
-    -- While buffs can't be read, the food glow keeps its last state.
-    local hasFood = HasFishingFoodBuff()
-    if hasFood ~= nil then foodGlow:SetShown(hasFood) end
+    -- The lure's bonus is on the pole's tooltip: rescan gear when it comes or goes.
+    if hadLure ~= nil and hadLure ~= hasLure then ns.gearGen = ns.gearGen + 1 end
+    hadLure = hasLure
+    -- Buffs are re-read only after they change. While they can't be read,
+    -- the food glow keeps its last state.
+    if glowAuraGen ~= ns.auraGen then
+        local hasFood = HasFishingFoodBuff()
+        if hasFood ~= nil then
+            foodGlow:SetShown(hasFood)
+            glowAuraGen = ns.auraGen
+        end
+    end
 end
 end
 
@@ -2118,12 +2152,14 @@ frame:SetScript("OnEvent", function(self, event, arg1, arg2, arg3)
     elseif event == "SKILL_LINES_CHANGED" or event == "CHAT_MSG_SKILL" then
         UpdateLure()
     elseif event == "UNIT_AURA" or event == "UNIT_INVENTORY_CHANGED" then
+        if event == "UNIT_AURA" then ns.auraGen = ns.auraGen + 1 else ns.gearGen = ns.gearGen + 1 end
         UpdateGlows()
         if event == "UNIT_INVENTORY_CHANGED" then UpdateCastAction() end
         return
     elseif event == "PLAYER_LEVEL_UP" then
         C_Timer.After(0.5, UpdateFood)
     elseif event == "PLAYER_ENTERING_WORLD" then
+        ns.gearGen, ns.auraGen = ns.gearGen + 1, ns.auraGen + 1
         RestoreSettings() -- left over from a crash, if any
         HookWorldMap()
         if not mapHooked and EventUtil and EventUtil.ContinueOnAddOnLoaded then
@@ -2144,6 +2180,7 @@ frame:SetScript("OnEvent", function(self, event, arg1, arg2, arg3)
             Say("Better Fishing is also loaded. Disable it so the two don't fight over your keys.")
         end
     elseif event == "PLAYER_EQUIPMENT_CHANGED" then
+        ns.gearGen = ns.gearGen + 1
         if arg1 == 16 or arg1 == 17 then
             RecordGear()
             if offhandWanted then C_Timer.After(0.2, FinishOffhand) end
@@ -2161,6 +2198,7 @@ frame:SetScript("OnEvent", function(self, event, arg1, arg2, arg3)
         CombatStarted()
         return
     elseif event == "PLAYER_REGEN_ENABLED" then
+        ns.auraGen = ns.auraGen + 1 -- buffs can be read again
         if keysPending then
             UpdateKeys()
             UpdateSpaceButton()
